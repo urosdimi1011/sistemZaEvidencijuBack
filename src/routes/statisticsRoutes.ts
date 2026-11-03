@@ -14,6 +14,7 @@ import {
 } from "../utiles/schoolYear";
 import { napraviGodisnjiIzvestaj } from "../utiles/godisnjiIzvestaj";
 import { poredjaniSmerovi } from "../utiles/redosledSmerova";
+import { parseTipUcenika } from "../utiles/studentFilters";
 
 const router = Router();
 
@@ -130,6 +131,18 @@ router.get("/monthly-enrollment-aggregated", async (req, res) => {
     // year = početna godina školske godine (npr. 2025 = školska 2025/26)
     const targetYear = parseInt(year as string);
 
+    // Vrsta upisa; null znači "svi". Bez ovoga su se redovni i vanredni
+    // sabirali u istu kolonu "Укупно", pa se broj nije slagao ni sa
+    // jednim od ta dva spiska učenika.
+    //
+    // Deli se po `student.type`, nikako po `occupation.zaRedovne` — ta
+    // zastavica određuje samo šta se NUDI pri upisu, a zatečeno stanje je
+    // drugačije: ima smerova sa `zaRedovne = false` na kojima stoje
+    // redovni učenici, i oni bi tako ispali iz oba prikaza.
+    const tipUcenika = parseTipUcenika(req.query.type);
+    const odgovaraTip = (student: any) =>
+      tipUcenika === null || student.type === tipUcenika;
+
     const schools = await schoolRepo.find({
       relations: ["occupations", "occupations.students"],
     });
@@ -158,6 +171,7 @@ router.get("/monthly-enrollment-aggregated", async (req, res) => {
         // Za svaki smer u školi
         for (const occupation of school.occupations) {
           const students = occupation.students.filter((student) => {
+            if (!odgovaraTip(student)) return false;
             const studentDate = new Date(student.createdAt);
             return (
               studentDate.getFullYear() === calYear &&
@@ -179,6 +193,7 @@ router.get("/monthly-enrollment-aggregated", async (req, res) => {
         name: occ.name,
         totalStudentsPerYear: occ.students.filter((occ2) => {
           return (
+            odgovaraTip(occ2) &&
             getSchoolYearForDate(new Date(occ2.createdAt)) === targetYear
           );
         }),
@@ -532,6 +547,8 @@ router.get("/godisnji-izvestaj", async (req, res) => {
       // Zbirni red je prost zbir kolona iz tabele — gornja kartica i
       // donja tabela su time po definiciji usklađene.
       ukupno: izvestaj.ukupno,
+      // Upozorenje za tabelu: takvi učenici ulaze samo u ukupno
+      imaBezTipa: izvestaj.imaBezTipa,
     });
   } catch (error) {
     console.error("Greška pri izradi godišnjeg izveštaja:", error);

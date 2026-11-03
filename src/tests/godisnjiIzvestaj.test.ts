@@ -287,7 +287,141 @@ async function main() {
       `-> извештај ${novac(u.zaduzeno)}, стварно ${novac(ukupnoZaduzenoStvarno)}`
     );
 
-    // ── 5. Упозорења (нису грешке у рачуну) ────────────────────────
+    // ── 5. Разрада на редовне и ванредне ───────────────────────────
+    console.log("\n  --- 5. Редовни + ванредни = укупно ---");
+
+    // Независно рачунање по школи И типу, истом петљом као горе
+    type Kljuc = string;
+    const rucnoPoTipu = new Map<Kljuc, ZbirPoSkoli>();
+    const kljucZa = (naziv: string, tip: any) =>
+      `${naziv}||${tip === "redovni" || tip === "vandredni" ? tip : "bezTipa"}`;
+
+    for (const s of uGodini) {
+      const naziv = s.occupation?.school?.name ?? "Без додељене школе";
+      const k = kljucZa(naziv, s.type);
+      if (!rucnoPoTipu.has(k)) {
+        rucnoPoTipu.set(k, {
+          brojUpisanih: 0,
+          zaduzeno: 0,
+          naplaceno: 0,
+          isplacenoMenadzerima: 0,
+        });
+      }
+      const r = rucnoPoTipu.get(k)!;
+      r.brojUpisanih += 1;
+      r.zaduzeno += Number(s.cenaSkolarine);
+      for (const p of s.payments ?? []) r.naplaceno += Number(p.amount);
+      for (const i of s.managerPayouts ?? []) {
+        r.isplacenoMenadzerima += Number(i.amount);
+      }
+    }
+
+    let razradaTacna = true;
+    let zbirRazradeTacan = true;
+
+    for (const red of izvestaj.schools) {
+      for (const tip of ["redovni", "vandredni", "bezTipa"] as const) {
+        const deo = red[tip];
+        const r = rucnoPoTipu.get(kljucZa(red.schoolName, tip));
+        const ocekivano = r ?? {
+          brojUpisanih: 0,
+          zaduzeno: 0,
+          naplaceno: 0,
+          isplacenoMenadzerima: 0,
+        };
+
+        if (
+          deo.brojUpisanih !== ocekivano.brojUpisanih ||
+          !istiIznos(deo.zaduzeno, ocekivano.zaduzeno) ||
+          !istiIznos(deo.naplaceno, ocekivano.naplaceno) ||
+          !istiIznos(deo.isplacenoMenadzerima, ocekivano.isplacenoMenadzerima)
+        ) {
+          razradaTacna = false;
+          console.log(
+            `       ${red.schoolName} / ${tip}: извештај ${deo.brojUpisanih} уч. / ${novac(
+              deo.zaduzeno
+            )}, ручно ${ocekivano.brojUpisanih} уч. / ${novac(ocekivano.zaduzeno)}`
+          );
+        }
+      }
+
+      // Збир разраде мора да да ред који се види
+      const delovi = [red.redovni, red.vandredni, red.bezTipa];
+      const saberi = (polje: "brojUpisanih" | "zaduzeno" | "naplaceno" |
+        "isplacenoMenadzerima" | "neto" | "preostaloZaNaplatu" |
+        "literaturaNaplacena") =>
+        delovi.reduce((z, d) => z + Number(d[polje]), 0);
+
+      if (
+        red.brojUpisanih !== saberi("brojUpisanih") ||
+        !istiIznos(red.zaduzeno, saberi("zaduzeno")) ||
+        !istiIznos(red.naplaceno, saberi("naplaceno")) ||
+        !istiIznos(red.isplacenoMenadzerima, saberi("isplacenoMenadzerima")) ||
+        !istiIznos(red.neto, saberi("neto")) ||
+        !istiIznos(red.preostaloZaNaplatu, saberi("preostaloZaNaplatu")) ||
+        !istiIznos(red.literaturaNaplacena, saberi("literaturaNaplacena"))
+      ) {
+        zbirRazradeTacan = false;
+        console.log(`       ${red.schoolName}: разрада се не сабира у ред`);
+      }
+    }
+
+    proveri("разрада по типу = независно рачунање", razradaTacna);
+    proveri("Р + В + без типа = ред школе (све колоне)", zbirRazradeTacan);
+
+    proveri(
+      "Р + В + без типа = УКУПНО (број ученика)",
+      u.brojUpisanih ===
+        u.redovni.brojUpisanih +
+          u.vandredni.brojUpisanih +
+          u.bezTipa.brojUpisanih
+    );
+    proveri(
+      "Р + В + без типа = УКУПНО (задужење)",
+      istiIznos(
+        u.zaduzeno,
+        u.redovni.zaduzeno + u.vandredni.zaduzeno + u.bezTipa.zaduzeno
+      )
+    );
+    proveri(
+      "Р + В + без типа = УКУПНО (наплаћено)",
+      istiIznos(
+        u.naplaceno,
+        u.redovni.naplaceno + u.vandredni.naplaceno + u.bezTipa.naplaceno
+      )
+    );
+    proveri(
+      "Р + В + без типа = УКУПНО (исплаћено менаџерима)",
+      istiIznos(
+        u.isplacenoMenadzerima,
+        u.redovni.isplacenoMenadzerima +
+          u.vandredni.isplacenoMenadzerima +
+          u.bezTipa.isplacenoMenadzerima
+      )
+    );
+
+    // Литература се код редовних не наплаћује — ако се појави, нешто је
+    // прошло мимо правила
+    proveri(
+      "литература код редовних је 0",
+      u.redovni.literaturaNaplacena === 0,
+      `-> ${novac(u.redovni.literaturaNaplacena)}`
+    );
+
+    console.log(
+      `       редовни: ${u.redovni.brojUpisanih} уч. / ${novac(
+        u.redovni.zaduzeno
+      )}   ванредни: ${u.vandredni.brojUpisanih} уч. / ${novac(
+        u.vandredni.zaduzeno
+      )}   без типа: ${u.bezTipa.brojUpisanih}`
+    );
+    if (izvestaj.imaBezTipa) {
+      console.log(
+        "       НАПОМЕНА: има ученика без унете врсте уписа — улазе само у УКУПНО"
+      );
+    }
+
+    // ── 6. Упозорења (нису грешке у рачуну) ────────────────────────
     const preplacene = izvestaj.schools.filter(
       (r) => r.naplaceno > r.zaduzeno && r.brojUpisanih > 0
     );

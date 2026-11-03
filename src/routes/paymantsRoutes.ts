@@ -1,4 +1,10 @@
 import { Router, Request, Response } from 'express'
+import {
+    mozeDaUnosiUplate,
+    mozeDaMenjaUplate,
+    mozeDaVodiIsplateMenadzeru,
+} from "../utiles/dozvole";
+import { zahtevaDozvolu } from "../middlewares/authMiddleware";
 import { AuthenticatedRequest } from '../middlewares/authMiddleware'
 import { rateZaUcenika } from '../utiles/rateMenadzera'
 import { zabranaPristupaUceniku, samoAdminIliRacunovodja } from '../utiles/pristupUplatama'
@@ -42,7 +48,11 @@ async function calculateStudentBalance(student: Student) {
 }
 
 // POST - Nova uplata učenika
-router.post('/:id', async (_req: AuthenticatedRequest, res) => {
+router.post('/:id', zahtevaDozvolu(
+    mozeDaUnosiUplate,
+    "Овај налог не уноси уплате"
+  ),
+  async (_req: AuthenticatedRequest, res) => {
     try {
         const studentId = parseInt(_req.params.id);
         const iznosZaUplatu = parseFloat(_req.body.iznosZaUplatu);
@@ -137,7 +147,11 @@ router.post('/:id', async (_req: AuthenticatedRequest, res) => {
 });
 
 // PATCH - Izmena uplate
-router.patch('/:id', async (_req: AuthenticatedRequest, res) => {
+router.patch('/:id', zahtevaDozvolu(
+    mozeDaMenjaUplate,
+    "Само администратор мења и брише унете уплате"
+  ),
+  async (_req: AuthenticatedRequest, res) => {
     const paymentId = parseInt(_req.params.id);
     const iznosUplate = parseFloat(_req.body.iznosZaUplatu);
     const note = _req.body.note || null;
@@ -227,7 +241,11 @@ router.patch('/:id', async (_req: AuthenticatedRequest, res) => {
 });
 
 // DELETE - Brisanje uplate
-router.delete('/:id', async (_req: AuthenticatedRequest, res) => {
+router.delete('/:id', zahtevaDozvolu(
+    mozeDaMenjaUplate,
+    "Само администратор мења и брише унете уплате"
+  ),
+  async (_req: AuthenticatedRequest, res) => {
     const paymentId = parseInt(_req.params.id);
 
     try {
@@ -333,7 +351,11 @@ async function ucenikZaRate(
  * Iznos se ne prima iz zahteva nego se računa iz same uplate i procenta,
  * da administracija ne bi morala ništa da kuca i da se ne bi omašilo.
  */
-router.post('/:idStudenta/rata/:paymentId', async (req: AuthenticatedRequest, res) => {
+router.post('/:idStudenta/rata/:paymentId', zahtevaDozvolu(
+    mozeDaVodiIsplateMenadzeru,
+    "Само администратор води исплате менаџеру"
+  ),
+  async (req: AuthenticatedRequest, res) => {
     try {
         const studentId = parseInt(req.params.idStudenta);
         const paymentId = parseInt(req.params.paymentId);
@@ -413,7 +435,11 @@ router.post('/:idStudenta/rata/:paymentId', async (req: AuthenticatedRequest, re
  * DELETE - poništava oznaku da je rata isplaćena.
  * Briše zapis o isplati, pa ide iza potvrde na ekranu.
  */
-router.delete('/:idStudenta/rata/:paymentId', async (req: AuthenticatedRequest, res) => {
+router.delete('/:idStudenta/rata/:paymentId', zahtevaDozvolu(
+    mozeDaVodiIsplateMenadzeru,
+    "Само администратор води исплате менаџеру"
+  ),
+  async (req: AuthenticatedRequest, res) => {
     try {
         const studentId = parseInt(req.params.idStudenta);
         const paymentId = parseInt(req.params.paymentId);

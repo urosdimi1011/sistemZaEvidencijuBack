@@ -58,6 +58,11 @@ export function parseSchoolId(value: unknown): number | null {
   return Number.isInteger(broj) && broj > 0 ? broj : null;
 }
 
+/** Vraća ID smera samo ako je stvarno broj; u suprotnom null. */
+export function parseOccupationId(value: unknown): number | null {
+  return parseSchoolId(value);
+}
+
 /** Ceo dan za zadati datum, ili null ako datum nije upotrebljiv. */
 export function parseDanOpseg(
   value: unknown
@@ -86,6 +91,20 @@ export function parseSchoolYear(value: unknown): number | null {
   const godina = parseInt(tekst, 10);
   return Number.isInteger(godina) && godina >= 1900 && godina <= 2200
     ? godina
+    : null;
+}
+
+/**
+ * Vrsta upisa iz URL-a: "redovni", "vandredni", ili null za "svi".
+ * Sve ostalo se tiho svodi na null — nepoznat tip znači "ne filtriraj",
+ * a ne prazan spisak.
+ */
+export function parseTipUcenika(
+  value: unknown
+): "redovni" | "vandredni" | null {
+  const tip = typeof value === "string" ? value.trim() : "";
+  return DOZVOLJENI_TIPOVI.includes(tip)
+    ? (tip as "redovni" | "vandredni")
     : null;
 }
 
@@ -119,6 +138,7 @@ export interface StudentFilterParams {
   type?: unknown;
   razred?: unknown;
   schoolId?: unknown;
+  occupationId?: unknown;
   schoolYear?: unknown;
   napomena?: unknown;
   /** Podaci o nalogu koji šalje zahtev (iz tokena) */
@@ -140,8 +160,16 @@ export function buildStudentWhere(
     user?.role === "school_manager" && user?.schoolId ? user.schoolId : null;
   const schoolId = schoolIdIzNaloga ?? parseSchoolId(params.schoolId);
 
-  if (schoolId !== null) {
-    baseWhere.occupation = { school: { id: schoolId } };
+  // Smer sužava školu, pa oba uslova idu u isti `occupation`. Ako je
+  // poslat smer iz druge škole, oba uslova važe i spisak je prazan —
+  // tako je i ispravno, umesto da jedan tiho pregazi drugi.
+  const occupationId = parseOccupationId(params.occupationId);
+
+  if (schoolId !== null || occupationId !== null) {
+    baseWhere.occupation = {
+      ...(occupationId !== null ? { id: occupationId } : {}),
+      ...(schoolId !== null ? { school: { id: schoolId } } : {}),
+    };
   }
 
   // Nalog vezan za vrstu upisa ne bira tip

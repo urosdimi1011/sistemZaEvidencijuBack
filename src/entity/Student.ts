@@ -33,6 +33,11 @@ export class Student {
     @Column({ type: 'varchar', length: 100 })
     prezime!: string | null
 
+    // Imejl je opcion — zatečeni učenici ga nemaju, jer se ranije nije
+    // uzimao pri upisu. NULL znači "nije unet".
+    @Column({ type: 'varchar', length: 254, nullable: true })
+    email!: string | null
+
     @ManyToOne(() => Menadzer, (mgr) => mgr.students, {
         nullable: true,
         onDelete: 'SET NULL'

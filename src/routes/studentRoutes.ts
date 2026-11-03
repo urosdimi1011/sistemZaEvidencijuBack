@@ -38,6 +38,19 @@ import {
   datumUpisaZaGodinu,
   predlozenaCena,
 } from "../utiles/prebacivanje";
+import { proveriImejl } from "../utiles/imejl";
+import {
+  mozeDaMenjaUcenike,
+  mozeDaSaljeOpomenu,
+  mozeDaVidiBrojUpisanih,
+} from "../utiles/dozvole";
+import {
+  napraviNacrtOpomene,
+  proveriTekstOpomene,
+  brojPraznina,
+} from "../utiles/opomena";
+import { posaljiMejl, MejlNijePodesen } from "../utiles/mejl";
+import { zahtevaDozvolu } from "../middlewares/authMiddleware";
 
 const router = Router();
 const studentiRepo = AppDataSource.getRepository(Student);
@@ -79,6 +92,7 @@ router.get("/", async (req, res) => {
       type: req.query.type,
       razred: req.query.razred,
       schoolId: req.query.schoolId,
+      occupationId: req.query.occupationId,
       schoolYear: req.query.schoolYear,
       napomena: req.query.napomena,
       user: requestUser,
@@ -109,6 +123,9 @@ router.get("/", async (req, res) => {
         ime: m.ime,
         imeRoditelja: m.imeRoditelja,
         prezime: m.prezime,
+        // Imejl se ne prikazuje kao kolona u tabeli, ali se šalje jer
+        // forma za izmenu popunjava polja iz reda spiska
+        email: m.email,
         datumKreiranja: m?.createdAt,
         type: m?.type,
         entry_type: m?.entry_type,
@@ -180,23 +197,29 @@ router.get("/stats", async (req, res) => {
     if (requestUser?.role === "school_manager" && requestUser?.schoolId) {
       schoolIdTerm = String(requestUser.schoolId);
     }
-    let where: FindOptionsWhere<Student> = {};
+    // Uslov se gradi istom funkcijom kao i spisak učenika — inače brojač
+    // iznad tabele i tabela ispod njega počnu da pokazuju različite
+    // brojeve čim se doda neki filter. Ograničenja naloga (škola, vrsta
+    // upisa) su unutra, pa brojač i dalje prati samo ono što nalog vidi.
+    //
+    // Prosleđuju se filteri koji određuju KOJI skup učenika se gleda:
+    // godina, vrsta upisa, razred, škola i smer. Pretraga i konkretan dan
+    // se namerno preskaču — kartica je zbir za školsku godinu, a ne za
+    // jedan dan ni za pogođeno ime.
+    const osnovniUslov = buildStudentWhere({
+      type: req.query.type,
+      razred: req.query.razred,
+      schoolId: schoolIdTerm,
+      occupationId: req.query.occupationId,
+      user: requestUser,
+    });
+    const uslovi = Array.isArray(osnovniUslov)
+      ? osnovniUslov
+      : [osnovniUslov];
 
-    if (schoolIdTerm) {
-      where = {
-        occupation: {
-          school: {
-            id: Number(schoolIdTerm),
-          },
-        },
-      };
-    }
-
-    // Brojač prati ono što nalog zaista vidi
-    const tipUpisaNaloga = tipUpisaZaNalog(requestUser);
-    if (tipUpisaNaloga) {
-      where.type = tipUpisaNaloga;
-    }
+    /** Isti uslov, sa zadatim vremenskim opsegom. */
+    const saOpsegom = (od: Date, doKad: Date): FindOptionsWhere<Student>[] =>
+      uslovi.map((u) => ({ ...u, createdAt: Between(od, doKad) }));
 
     // Broj učenika se računa za IZABRANU školsku godinu (1.9. - 31.8.).
     // Ako godina nije poslata, uzima se tekuća.
@@ -210,26 +233,29 @@ router.get("/stats", async (req, res) => {
     const { start: schoolYearFrom, end: schoolYearTo } =
       getSchoolYearRange(schoolYearStart);
 
-    const totalCount = await studentiRepo.count({
-      where: {
-        ...where,
-        createdAt: Between(schoolYearFrom, schoolYearTo),
-      },
-      relations: ["occupation.school"],
-    });
+    // Broj upisanih vidi samo administrator. Ostalim nalozima se ne
+    // šalje uopšte — skrivena kartica nije zaštita, a upravi bi ovde
+    // inače stigao zbir SVIH škola, jer njen nalog nije vezan ni za jednu.
+    const vidiBrojUpisanih = mozeDaVidiBrojUpisanih(requestUser);
 
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
     const todayEnd = new Date();
     todayEnd.setHours(23, 59, 59, 999);
 
-    const todayCount = await studentiRepo.count({
-      where: {
-        ...where,
-        createdAt: Between(todayStart, todayEnd),
-      },
-      relations: ["occupation.school"],
-    });
+    const totalCount = vidiBrojUpisanih
+      ? await studentiRepo.count({
+          where: saOpsegom(schoolYearFrom, schoolYearTo),
+          relations: ["occupation.school"],
+        })
+      : null;
+
+    const todayCount = vidiBrojUpisanih
+      ? await studentiRepo.count({
+          where: saOpsegom(todayStart, todayEnd),
+          relations: ["occupation.school"],
+        })
+      : null;
 
     // Školske godine za koje uopšte ima upisa (za birač iznad табеле)
     const rasponUpisa = await studentiRepo
@@ -538,7 +564,10 @@ router.get("/:id", async (req, res) => {
         ime: student.ime,
         prezime: student.prezime,
         imeRoditelja: student.imeRoditelja,
+        email: student.email,
         zanimanje: student.occupation?.id,
+        // Naziv škole ide u potpis opomene za neizmirenu školarinu
+        skola: student.occupation?.school?.name ?? null,
         createdAt: student?.createdAt,
         ukupnaSkolarina: student.cenaSkolarine,
         ukupnoMenadzeru: commissionAmount,
@@ -632,7 +661,11 @@ async function isValidPercentForSchoolManager(
   });
 }
 
-router.post("/", async (req, res) => {
+router.post("/", zahtevaDozvolu(
+    mozeDaMenjaUcenike,
+    "Управа не уписује ученике — она води уплате"
+  ),
+  async (req, res) => {
   try {
     // Nalog vezan za vrstu upisa ne bira tip — nameće mu se prema nalogu.
     // Mora se odrediti PRE provere procenta, jer pravilo za redovne
@@ -675,6 +708,13 @@ router.post("/", async (req, res) => {
     }
     dataForSend.razred = razredZaUpis(dataForSend.type, dataForSend.razred);
 
+    // Imejl je opcion: prazno se čuva kao NULL, pogrešan oblik se odbija
+    const imejl = proveriImejl(dataForSend.email);
+    if (!imejl.ok) {
+      return res.status(400).json({ error: { detail: imejl.poruka } });
+    }
+    dataForSend.email = imejl.vrednost;
+
     const datum = dataForSend.createdAt as unknown as string;
     const podaciZaUpis = {
       ...dataForSend,
@@ -708,6 +748,7 @@ router.post("/", async (req, res) => {
       literaturePaidAt: studentSaMenadzerom.literaturePaidAt,
       literaturePaid: !!studentSaMenadzerom.literaturePaidAt,
       imeRoditelja: studentSaMenadzerom.imeRoditelja,
+      email: studentSaMenadzerom.email,
       zanimanje: studentSaMenadzerom.occupation
         ? {
             name: studentSaMenadzerom.occupation.name,
@@ -727,7 +768,11 @@ router.post("/", async (req, res) => {
   }
 });
 
-router.patch("/:id", async (req, res) => {
+router.patch("/:id", zahtevaDozvolu(
+    mozeDaMenjaUcenike,
+    "Управа не уписује ученике — она води уплате"
+  ),
+  async (req, res) => {
   const queryRunner = AppDataSource.createQueryRunner();
   await queryRunner.connect();
   await queryRunner.startTransaction();
@@ -811,6 +856,18 @@ router.patch("/:id", async (req, res) => {
       dataForSend.imeRoditelja = null;
     }
 
+    // Imejl se proverava samo kad je uopšte poslat, da izmena nekog
+    // drugog podatka ne bi obrisala zatečeni imejl
+    if (dataForSend.email !== undefined) {
+      const imejl = proveriImejl(dataForSend.email);
+      if (!imejl.ok) {
+        await queryRunner.rollbackTransaction();
+        await queryRunner.release();
+        return res.status(400).json({ error: { detail: imejl.poruka } });
+      }
+      dataForSend.email = imejl.vrednost;
+    }
+
     // Izmenjena napomena se ponovo smatra neobrađenom, da nova poruka
     // menadžera ne bi ostala neprimećena pod ranije skinutom oznakom
     if (
@@ -868,6 +925,7 @@ router.patch("/:id", async (req, res) => {
         ime: updatedStudent?.ime,
         prezime: updatedStudent.prezime,
         imeRoditelja: updatedStudent.imeRoditelja,
+        email: updatedStudent.email,
         datumKreiranja: updatedStudent?.createdAt,
         type: updatedStudent?.type,
         entry_type: updatedStudent?.entry_type,
@@ -944,6 +1002,139 @@ router.patch("/:id/napomena", async (req, res) => {
   }
 });
 
+/**
+ * Нацрт опомене за неизмирену школарину.
+ *
+ * Текст се прави на серверу, иако га запослени после може дотерати —
+ * износ дуга мора да дође из исте рачунице која се користи свуда друго
+ * (`obracunUcenika`), а не да га фронт сам саставља.
+ */
+router.get(
+  "/:id/opomena/nacrt",
+  zahtevaDozvolu(
+    mozeDaSaljeOpomenu,
+    "Опомене шаље служба која води наплату"
+  ),
+  async (req, res) => {
+    try {
+      const studentId = parseInt(req.params.id);
+      if (isNaN(studentId)) {
+        return res.status(400).json({ message: "Неисправан ID ученика" });
+      }
+
+      const student = await studentiRepo.findOne({
+        where: { id: studentId },
+        relations: [...RELACIJE_ZA_OBRACUN, "occupation.school"],
+      });
+      if (!student) {
+        return res.status(404).json({ message: "Ученик није пронађен" });
+      }
+
+      const { preostaliDug } = obracunUcenika(student);
+      const nacrt = napraviNacrtOpomene({
+        imeUcenika: `${student.ime} ${student.prezime ?? ""}`.trim(),
+        iznosDuga: preostaliDug,
+        nazivSkole: student.occupation?.school?.name ?? null,
+      });
+
+      res.json({
+        primalac: student.email ?? "",
+        iznosDuga: preostaliDug,
+        imaDuga: preostaliDug > 0,
+        naslov: nacrt.naslov,
+        telo: nacrt.telo,
+        brojPraznina: brojPraznina(nacrt.telo),
+      });
+    } catch (error) {
+      console.error("Greška pri pravljenju nacrta opomene:", error);
+      res.status(500).json({ message: "Интерна грешка сервера" });
+    }
+  }
+);
+
+/**
+ * Слање опомене.
+ *
+ * Дуг се рачуна поново овде, без обзира шта је фронт послао — пре слања
+ * се проверава да ученик ЗАИСТА дугује. Између нацрта и клика на „пошаљи"
+ * нека друга особа је могла да унесе уплату.
+ */
+router.post(
+  "/:id/opomena",
+  zahtevaDozvolu(
+    mozeDaSaljeOpomenu,
+    "Опомене шаље служба која води наплату"
+  ),
+  async (req, res) => {
+    try {
+      const studentId = parseInt(req.params.id);
+      if (isNaN(studentId)) {
+        return res.status(400).json({ message: "Неисправан ID ученика" });
+      }
+
+      const student = await studentiRepo.findOne({
+        where: { id: studentId },
+        relations: [...RELACIJE_ZA_OBRACUN, "occupation.school"],
+      });
+      if (!student) {
+        return res.status(404).json({ message: "Ученик није пронађен" });
+      }
+
+      // Прималац: или имејл ученика, или онај који је запослени укуцао
+      const primalac = proveriImejl(req.body?.primalac);
+      if (!primalac.ok) {
+        return res.status(400).json({ message: primalac.poruka });
+      }
+      if (!primalac.vrednost) {
+        return res
+          .status(400)
+          .json({ message: "Није унет имејл примаоца" });
+      }
+
+      const tekst = proveriTekstOpomene(req.body?.naslov, req.body?.telo);
+      if (!tekst.ok) {
+        return res.status(400).json({ message: tekst.poruka });
+      }
+
+      const { preostaliDug } = obracunUcenika(student);
+      if (preostaliDug <= 0) {
+        return res.status(400).json({
+          message:
+            "Ученик нема неизмирених обавеза — опомена се не шаље",
+        });
+      }
+
+      await posaljiMejl({
+        za: primalac.vrednost,
+        naslov: tekst.naslov,
+        telo: tekst.telo,
+      });
+
+      console.log(
+        `[опомена] ученик ${student.id} (${student.ime} ${student.prezime}) ` +
+          `→ ${primalac.vrednost}, дуг ${preostaliDug}, ` +
+          `послао налог ${(req as any).user?.userId}`
+      );
+
+      res.json({
+        message: `Опомена је послата на ${primalac.vrednost}`,
+        primalac: primalac.vrednost,
+        iznosDuga: preostaliDug,
+      });
+    } catch (error: any) {
+      if (error instanceof MejlNijePodesen) {
+        console.error("Slanje opomene:", error.message);
+        return res.status(503).json({ message: error.message });
+      }
+      console.error("Greška pri slanju opomene:", error);
+      res.status(500).json({
+        message:
+          "Мејл није послат — сервер за пошту није прихватио поруку",
+      });
+    }
+  }
+);
+
 // Evidencija naplate literature — vodi se odvojeno od školarine
 router.patch("/:id/literatura", async (req, res) => {
   try {
@@ -992,7 +1183,11 @@ router.patch("/:id/literatura", async (req, res) => {
   }
 });
 
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", zahtevaDozvolu(
+    mozeDaMenjaUcenike,
+    "Управа не уписује ученике — она води уплате"
+  ),
+  async (req, res) => {
   const queryRunner = AppDataSource.createQueryRunner();
   await queryRunner.connect();
   await queryRunner.startTransaction();

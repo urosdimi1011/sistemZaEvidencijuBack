@@ -41,6 +41,24 @@ export const adminOnly = () => {
     };
 };
 
+/**
+ * Propušta samo nalog koji zadovoljava datu proveru iz `utiles/dozvole`.
+ *
+ * Pravila stoje na jednom mestu i dele se sa frontom, da sakriveno dugme
+ * i zaštićena ruta ne bi govorili različito.
+ */
+export const zahtevaDozvolu = (
+    provera: (user: AuthenticatedRequest['user']) => boolean,
+    poruka: string
+) => {
+    return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+        if (!provera(req.user)) {
+            return res.status(403).json({ message: poruka });
+        }
+        next();
+    };
+};
+
 export const schoolAccessMiddleware = ()=>{
     return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
         const { user } = req;
