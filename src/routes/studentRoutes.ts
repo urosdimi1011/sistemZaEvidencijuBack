@@ -154,6 +154,9 @@ router.get("/", async (req, res) => {
         procenatMenadzeru: m.procenatManagera,
         menadzer: m.menadzer,
         schoolId: m.occupation?.school?.id,
+        // Naziv škole se ne prikazuje kao kolona u tabeli, ali ide u
+        // izvoz za drugi sistem, koji školu traži po nazivu
+        skola: m.occupation?.school?.name ?? null,
       };
     });
 
