@@ -20,8 +20,11 @@ export interface UcenikZaProveru {
 }
 
 /**
- * Vraća poruku o grešci ako nalog ne sme da radi sa ovim učenikom,
+ * Vraća poruku o grešci ako nalog ne sme da unese uplatu ovom učeniku,
  * ili null ako sme.
+ *
+ * Administrator unosi uplate svim učenicima. Uprava (računovođa) vodi
+ * samo redovne — vanrednima i učenicima bez unete vrste upisa ne sme.
  */
 export function zabranaPristupaUceniku(
   user: KorisnikZahteva | undefined | null,
@@ -29,8 +32,15 @@ export function zabranaPristupaUceniku(
 ): string | null {
   if (!user) return "Niste autorizovani";
 
-  // Administrator i računovođa rade sa svim učenicima
-  if (user.role === "admin" || user.role === "racunovodja") return null;
+  if (user.role === "admin") return null;
+
+  if (user.role === "racunovodja") {
+    if (!ucenik) return "Student nije pronađen";
+    if (ucenik.type !== "redovni") {
+      return "Управа уноси уплате само редовним ученицима";
+    }
+    return null;
+  }
 
   if (user.role !== "school_manager") return "Nemate pristup ovoj radnji";
   if (!ucenik) return "Student nije pronađen";

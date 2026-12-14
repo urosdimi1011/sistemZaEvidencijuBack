@@ -49,10 +49,16 @@ const ssdVanredni: KorisnikZahteva = { role: "school_manager", schoolId: 1, tipU
 const smsRedovni: KorisnikZahteva = { role: "school_manager", schoolId: 2, tipUpisa: "redovni" };
 
 function main() {
-  console.log("\n=== 1. Администратор и рачуновођа ===");
-  sme("админ сме свуда", admin, ucenik(1));
-  sme("админ сме и у другој школи", admin, ucenik(99, "vandredni"));
-  sme("рачуновођа сме свуда", racunovodja, ucenik(5, "vandredni"));
+  console.log("\n=== 1. Администратор — сви ученици ===");
+  sme("админ сме редовном", admin, ucenik(1, "redovni"));
+  sme("админ сме ванредном у другој школи", admin, ucenik(99, "vandredni"));
+  sme("админ сме и ученику без врсте уписа", admin, ucenik(1, null));
+
+  console.log("\n=== 1б. Управа (рачуновођа) — само редовни ===");
+  sme("управа сме редовном", racunovodja, ucenik(5, "redovni"));
+  sme("управа сме редовном без школе", racunovodja, ucenik(null, "redovni"));
+  neSme("управа НЕ сме ванредном", racunovodja, ucenik(5, "vandredni"));
+  neSme("управа НЕ сме ученику без врсте уписа", racunovodja, ucenik(5, null));
 
   console.log("\n=== 2. Налог за редовне ради само своју школу ===");
   sme("свој ученик, своја врста уписа", ssdRedovni, ucenik(1, "redovni"));

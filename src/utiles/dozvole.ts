@@ -8,7 +8,9 @@
  *
  * Podela posla po nalozima:
  *   admin          — sve
- *   uprava         — unosi uplate i pretražuje učenike; ne upisuje učenike
+ *   uprava        — unosi uplate redovnim učenicima i pretražuje
+ *                    učenike; ne upisuje učenike
+ *   (vrsta učenika se proverava u utiles/pristupUplatama)
  *   nalog škole    — upisuje svoje učenike; uplate samo ako vodi redovne
  */
 
